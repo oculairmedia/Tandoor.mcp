@@ -174,10 +174,13 @@ def _list_recipes(
 
         response = client.get("/api/recipe/", params=params)
         response.raise_for_status()
-        recipes = extract_results(response.json())
+        data = response.json()
+        recipes = extract_results(data)
+        total_count = data.get("count", len(recipes)) if isinstance(data, dict) else len(recipes)
 
         return {
-            "count": len(recipes),
+            "total": total_count,
+            "returned": len(recipes),
             "recipes": [
                 {
                     "id": r["id"],
@@ -318,8 +321,90 @@ def _create_recipe(
         }
 
 
+def _validate_source_url(source_url: str) -> tuple[bool, str]:
+    """
+    Validate that a source URL is accessible and returns valid content.
+    Returns (is_valid, error_message).
+    """
+    try:
+        # Check if the URL is accessible
+        response = httpx.head(
+            source_url,
+            timeout=15.0,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; TandoorRecipes/1.0)"}
+        )
+
+        # Accept 200 OK, also try GET if HEAD returns method not allowed
+        if response.status_code == 405:
+            response = httpx.get(
+                source_url,
+                timeout=15.0,
+                follow_redirects=True,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; TandoorRecipes/1.0)"}
+            )
+
+        if response.status_code == 404:
+            return False, "Source URL not found (404)"
+        elif response.status_code >= 400:
+            return False, f"Source URL returned error ({response.status_code})"
+
+        return True, ""
+    except httpx.TimeoutException:
+        return False, "Source URL timed out"
+    except httpx.RequestError as e:
+        return False, f"Could not reach source URL: {str(e)}"
+
+
+def _validate_recipe_data(data: dict, source_url: str) -> tuple[bool, str]:
+    """
+    Validate that scraped recipe data contains meaningful content.
+    Returns (is_valid, error_message).
+    """
+    recipe_data = data.get("recipe", {})
+
+    # Check for name
+    name = recipe_data.get("name", "").strip()
+    if not name:
+        return False, "No recipe name found on page"
+
+    # Check for steps/instructions
+    steps = recipe_data.get("steps", [])
+
+    # Count total instruction length
+    total_instruction_length = 0
+    for step in steps:
+        instruction = step.get("instruction", "").strip()
+        total_instruction_length += len(instruction)
+
+    # Count total ingredients
+    total_ingredients = 0
+    for step in steps:
+        ingredients = step.get("ingredients", [])
+        total_ingredients += len(ingredients)
+
+    # Require meaningful content:
+    # - At least 100 characters of instructions OR at least 3 ingredients
+    has_meaningful_instructions = total_instruction_length >= 100
+    has_meaningful_ingredients = total_ingredients >= 3
+
+    if not has_meaningful_instructions and not has_meaningful_ingredients:
+        return False, f"Insufficient recipe content (only {total_instruction_length} chars of instructions and {total_ingredients} ingredients)"
+
+    # Warn if missing one or the other but still allow
+    # A recipe should ideally have both, but some valid recipes might be ingredient-only (e.g., smoothies)
+    # or instruction-heavy with implied ingredients
+
+    return True, ""
+
+
 def _import_recipe(source_url: str) -> dict:
     """Import a recipe from a URL."""
+    # Step 1: Validate the source URL is accessible
+    url_valid, url_error = _validate_source_url(source_url)
+    if not url_valid:
+        return {"success": False, "url": source_url, "error": url_error}
+
     with get_client() as client:
         # Scrape recipe from URL
         response = client.post("/api/recipe-from-source/", json={"url": source_url}, timeout=60.0)
@@ -339,6 +424,11 @@ def _import_recipe(source_url: str) -> dict:
                 "message": "Recipe already exists",
                 "duplicate": True,
             }
+
+        # Step 2: Validate the scraped recipe data has meaningful content
+        data_valid, data_error = _validate_recipe_data(data, source_url)
+        if not data_valid:
+            return {"success": False, "url": source_url, "error": data_error}
 
         # Create the recipe from scraped data
         recipe_data = data["recipe"]
@@ -423,10 +513,11 @@ def _import_recipe(source_url: str) -> dict:
                 )
                 if upload_response.status_code == 200:
                     image_uploaded = True
-            except Exception:
-                pass  # Image upload failed, but recipe was created
+            except Exception as e:
+                # Image upload failed, but recipe was created - store error for debugging
+                image_error = str(e)
 
-        return {
+        result = {
             "success": True,
             "id": recipe_id,
             "name": created["name"],
@@ -434,6 +525,9 @@ def _import_recipe(source_url: str) -> dict:
             "image_uploaded": image_uploaded,
             "message": f"Recipe '{created['name']}' imported successfully",
         }
+        if not image_uploaded and 'image_error' in locals():
+            result["image_error"] = image_error
+        return result
 
 
 def _import_recipes_batch(source_urls: list) -> dict:
@@ -466,7 +560,7 @@ def _import_recipes_batch(source_urls: list) -> dict:
 # Consolidated Tool: meal_plan
 # =============================================================================
 def meal_plan(
-    operation: Literal["types", "list", "create"] = "list",
+    operation: Literal["types", "list", "create", "create_type"] = "list",
     # For list operation
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
@@ -476,6 +570,9 @@ def meal_plan(
     date: Optional[str] = None,
     servings: int = 4,
     note: Optional[str] = None,
+    # For create_type operation
+    type_name: Optional[str] = None,
+    type_order: int = 0,
 ) -> dict:
     """
     Manage meal plans in Tandoor.
@@ -484,6 +581,7 @@ def meal_plan(
     - types: Get available meal types
     - list: Get meal plans (use from_date, to_date, meal_type to filter)
     - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note)
+    - create_type: Create a new meal type (use type_name, type_order)
     """
     if operation == "types":
         return _get_meal_types()
@@ -493,6 +591,10 @@ def meal_plan(
         if not recipe or not date or not meal_type:
             return {"error": "recipe, date, and meal_type are required for create operation"}
         return _create_meal_plan(recipe, date, meal_type, servings, note)
+    elif operation == "create_type":
+        if not type_name:
+            return {"error": "type_name is required for create_type operation"}
+        return _create_meal_type(type_name, type_order)
     else:
         return {"error": f"Unknown operation: {operation}"}
 
@@ -502,13 +604,37 @@ def _get_meal_types() -> dict:
     with get_client() as client:
         response = client.get("/api/meal-type/")
         response.raise_for_status()
-        types = extract_results(response.json())
+        data = response.json()
+        types = extract_results(data)
+        total = data.get("count", len(types)) if isinstance(data, dict) else len(types)
 
         return {
-            "count": len(types),
+            "total": total,
+            "returned": len(types),
             "meal_types": [
                 {"id": t["id"], "name": t["name"], "order": t.get("order", 0)} for t in types
             ],
+        }
+
+
+def _create_meal_type(name: str, order: int = 0) -> dict:
+    """Create a new meal type in Tandoor."""
+    with get_client() as client:
+        type_data = {
+            "name": name,
+            "order": order,
+        }
+
+        response = client.post("/api/meal-type/", json=type_data)
+        response.raise_for_status()
+        meal_type = response.json()
+
+        return {
+            "success": True,
+            "id": meal_type["id"],
+            "name": meal_type["name"],
+            "order": meal_type.get("order", 0),
+            "message": f"Meal type '{name}' created successfully",
         }
 
 
@@ -521,18 +647,22 @@ def _get_meal_plans(
     with get_client() as client:
         params = {}
         if from_date:
-            params["from_date"] = format_date(from_date)
+            # Query params need simple YYYY-MM-DD format (no time component)
+            params["from_date"] = from_date.split("T")[0]
         if to_date:
-            params["to_date"] = format_date(to_date)
+            params["to_date"] = to_date.split("T")[0]
         if meal_type:
             params["meal_type"] = meal_type
 
         response = client.get("/api/meal-plan/", params=params)
         response.raise_for_status()
-        plans = extract_results(response.json())
+        data = response.json()
+        plans = extract_results(data)
+        total = data.get("count", len(plans)) if isinstance(data, dict) else len(plans)
 
         return {
-            "count": len(plans),
+            "total": total,
+            "returned": len(plans),
             "meal_plans": [
                 {
                     "id": p["id"],
@@ -632,10 +762,13 @@ def _get_shopping_list(checked: Optional[bool] = None) -> dict:
 
         response = client.get("/api/shopping-list-entry/", params=params)
         response.raise_for_status()
-        items = extract_results(response.json())
+        data = response.json()
+        items = extract_results(data)
+        total = data.get("count", len(items)) if isinstance(data, dict) else len(items)
 
         return {
-            "count": len(items),
+            "total": total,
+            "returned": len(items),
             "items": [
                 {
                     "id": i["id"],
@@ -697,13 +830,16 @@ def _update_shopping_list_item(
     checked: Optional[bool] = None,
 ) -> dict:
     """Update a shopping list item."""
-    with get_client() as client:
-        update_data = {}
-        if amount is not None:
-            update_data["amount"] = amount
-        if checked is not None:
-            update_data["checked"] = checked
+    update_data = {}
+    if amount is not None:
+        update_data["amount"] = amount
+    if checked is not None:
+        update_data["checked"] = checked
 
+    if not update_data:
+        return {"error": "No update fields provided (need amount or checked)"}
+
+    with get_client() as client:
         response = client.patch(f"/api/shopping-list-entry/{item_id}/", json=update_data)
         response.raise_for_status()
 
@@ -750,25 +886,34 @@ def lookup(
         if type == "keywords":
             response = client.get("/api/keyword/", params=params)
             response.raise_for_status()
-            items = extract_results(response.json())
+            data = response.json()
+            items = extract_results(data)
+            total = data.get("count", len(items)) if isinstance(data, dict) else len(items)
             return {
-                "count": len(items),
+                "total": total,
+                "returned": len(items),
                 "keywords": [{"id": k["id"], "name": k.get("label") or k.get("name")} for k in items],
             }
         elif type == "foods":
             response = client.get("/api/food/", params=params)
             response.raise_for_status()
-            items = extract_results(response.json())
+            data = response.json()
+            items = extract_results(data)
+            total = data.get("count", len(items)) if isinstance(data, dict) else len(items)
             return {
-                "count": len(items),
+                "total": total,
+                "returned": len(items),
                 "foods": [{"id": f["id"], "name": f["name"]} for f in items],
             }
         elif type == "units":
             response = client.get("/api/unit/", params=params)
             response.raise_for_status()
-            items = extract_results(response.json())
+            data = response.json()
+            items = extract_results(data)
+            total = data.get("count", len(items)) if isinstance(data, dict) else len(items)
             return {
-                "count": len(items),
+                "total": total,
+                "returned": len(items),
                 "units": [{"id": u["id"], "name": u["name"]} for u in items],
             }
         else:

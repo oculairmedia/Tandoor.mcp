@@ -91,7 +91,7 @@ def tandoor_recipes(
 
 @mcp.tool
 def tandoor_meal_plan(
-    operation: Literal["types", "list", "create"] = "list",
+    operation: Literal["types", "list", "create", "create_type"] = "list",
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     meal_type: Optional[int] = None,
@@ -99,6 +99,8 @@ def tandoor_meal_plan(
     date: Optional[str] = None,
     servings: int = 4,
     note: Optional[str] = None,
+    type_name: Optional[str] = None,
+    type_order: int = 0,
 ) -> dict:
     """
     Manage meal plans in Tandoor Recipe Manager.
@@ -107,9 +109,10 @@ def tandoor_meal_plan(
     - types: Get available meal types (Breakfast, Lunch, Dinner, etc.)
     - list: Get meal plans (use from_date, to_date, meal_type to filter)
     - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note)
+    - create_type: Create a new meal type (use type_name, type_order)
 
     Args:
-        operation: The operation to perform (types, list, create)
+        operation: The operation to perform (types, list, create, create_type)
         from_date: Start date YYYY-MM-DD (list)
         to_date: End date YYYY-MM-DD (list)
         meal_type: Meal type ID to filter or assign (list, create)
@@ -117,6 +120,8 @@ def tandoor_meal_plan(
         date: Date for meal YYYY-MM-DD (create)
         servings: Number of servings (create, default 4)
         note: Optional note (create)
+        type_name: Name for new meal type (create_type)
+        type_order: Display order for new meal type (create_type, default 0)
 
     Returns:
         Meal types, meal plans, or operation result
@@ -130,6 +135,8 @@ def tandoor_meal_plan(
         date=date,
         servings=servings,
         note=note,
+        type_name=type_name,
+        type_order=type_order,
     )
 
 
