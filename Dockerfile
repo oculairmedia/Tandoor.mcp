@@ -7,7 +7,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application
-COPY server.py .
+COPY tandoor_api.py server.py ./
 
 # Expose MCP HTTP port
 EXPOSE 8000
