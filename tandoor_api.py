@@ -342,15 +342,70 @@ def _import_recipe(source_url: str) -> dict:
 
         # Create the recipe from scraped data
         recipe_data = data["recipe"]
+
+        # Ensure required fields have values
+        if not recipe_data.get("name"):
+            # Try to extract name from URL as fallback
+            from urllib.parse import urlparse
+            path = urlparse(source_url).path.strip("/").split("/")[-1]
+            recipe_data["name"] = path.replace("-", " ").replace("_", " ").title() or "Imported Recipe"
+
+        if not recipe_data.get("servings"):
+            recipe_data["servings"] = 4
+            recipe_data["servings_text"] = "4 servings"
+
         create_response = client.post("/api/recipe/", json=recipe_data)
         create_response.raise_for_status()
         created = create_response.json()
+        recipe_id = created["id"]
+
+        # Download and upload recipe image if available
+        image_uploaded = False
+        image_url = recipe_data.get("image_url") or (data.get("images", [None])[0] if data.get("images") else None)
+
+        if image_url:
+            try:
+                # Download image from source (with User-Agent to avoid bot blocking)
+                img_response = httpx.get(
+                    image_url,
+                    timeout=30.0,
+                    follow_redirects=True,
+                    headers={"User-Agent": "Mozilla/5.0 (compatible; TandoorRecipes/1.0)"}
+                )
+                img_response.raise_for_status()
+
+                # Determine filename and content type
+                content_type = img_response.headers.get("content-type", "image/jpeg")
+                ext = "jpg"
+                if "png" in content_type:
+                    ext = "png"
+                elif "webp" in content_type:
+                    ext = "webp"
+                elif "gif" in content_type:
+                    ext = "gif"
+
+                # Upload to Tandoor (use separate client without Content-Type for multipart)
+                files = {"image": (f"recipe.{ext}", img_response.content, content_type)}
+                upload_response = httpx.put(
+                    f"{TANDOOR_URL.rstrip('/')}/api/recipe/{recipe_id}/image/",
+                    files=files,
+                    headers={
+                        "Authorization": f"Bearer {TANDOOR_API_TOKEN}",
+                        "Host": "localhost",
+                    },
+                    timeout=30.0,
+                )
+                if upload_response.status_code == 200:
+                    image_uploaded = True
+            except Exception:
+                pass  # Image upload failed, but recipe was created
 
         return {
             "success": True,
-            "id": created["id"],
+            "id": recipe_id,
             "name": created["name"],
-            **recipe_urls(created["id"]),
+            **recipe_urls(recipe_id),
+            "image_uploaded": image_uploaded,
             "message": f"Recipe '{created['name']}' imported successfully",
         }
 
