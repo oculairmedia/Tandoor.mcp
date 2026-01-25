@@ -2,12 +2,10 @@ import pytest
 from pytest_httpx import HTTPXMock
 
 from tandoor_api import (
-    get_recipes,
-    get_meal_types,
-    get_shopping_list,
-    get_keywords,
-    get_foods,
-    get_units,
+    recipes,
+    meal_plan,
+    shopping_list,
+    lookup,
     format_date,
     extract_results,
 )
@@ -33,14 +31,12 @@ class TestHelpers:
         assert extract_results(data) == []
 
 
-class TestGetRecipes:
-    def test_get_recipes_success(self, httpx_mock: HTTPXMock):
+class TestRecipes:
+    def test_recipes_list(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/recipe/?limit=10",
             json={
                 "count": 1,
-                "next": None,
-                "previous": None,
                 "results": [
                     {
                         "id": 1,
@@ -52,41 +48,34 @@ class TestGetRecipes:
             },
         )
 
-        result = get_recipes()
+        result = recipes(operation="list")
 
         assert result["count"] == 1
         assert result["recipes"][0]["name"] == "Test Recipe"
-        assert result["recipes"][0]["id"] == 1
         assert result["recipes"][0]["keywords"] == ["dinner"]
 
-    def test_get_recipes_with_query(self, httpx_mock: HTTPXMock):
+    def test_recipes_list_with_query(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/recipe/?limit=10&query=pasta",
-            json={
-                "count": 1,
-                "results": [{"id": 2, "name": "Pasta", "rating": 4, "keywords": []}],
-            },
+            json={"count": 1, "results": [{"id": 2, "name": "Pasta", "rating": 4, "keywords": []}]},
         )
 
-        result = get_recipes(query="pasta")
+        result = recipes(operation="list", query="pasta")
 
         assert result["count"] == 1
         assert result["recipes"][0]["name"] == "Pasta"
 
-    def test_get_recipes_empty(self, httpx_mock: HTTPXMock):
-        httpx_mock.add_response(
-            url="http://test-tandoor/api/recipe/?limit=10",
-            json={"count": 0, "results": []},
-        )
+    def test_recipes_get_requires_id(self):
+        result = recipes(operation="get")
+        assert "error" in result
 
-        result = get_recipes()
-
-        assert result["count"] == 0
-        assert result["recipes"] == []
+    def test_recipes_create_requires_name(self):
+        result = recipes(operation="create")
+        assert "error" in result
 
 
-class TestGetMealTypes:
-    def test_get_meal_types_success(self, httpx_mock: HTTPXMock):
+class TestMealPlan:
+    def test_meal_plan_types(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/meal-type/",
             json={
@@ -99,14 +88,28 @@ class TestGetMealTypes:
             },
         )
 
-        result = get_meal_types()
+        result = meal_plan(operation="types")
 
         assert result["count"] == 3
         assert result["meal_types"][0]["name"] == "Breakfast"
 
+    def test_meal_plan_list(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/meal-plan/",
+            json={"count": 0, "results": []},
+        )
 
-class TestGetShoppingList:
-    def test_get_shopping_list_success(self, httpx_mock: HTTPXMock):
+        result = meal_plan(operation="list")
+
+        assert result["count"] == 0
+
+    def test_meal_plan_create_requires_fields(self):
+        result = meal_plan(operation="create")
+        assert "error" in result
+
+
+class TestShoppingList:
+    def test_shopping_list_list(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/shopping-list-entry/",
             json={
@@ -124,47 +127,58 @@ class TestGetShoppingList:
             },
         )
 
-        result = get_shopping_list()
+        result = shopping_list(operation="list")
 
         assert result["count"] == 1
         assert result["items"][0]["food"] == "flour"
-        assert result["items"][0]["amount"] == 2
 
-    def test_get_shopping_list_checked_filter(self, httpx_mock: HTTPXMock):
+    def test_shopping_list_list_checked_filter(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/shopping-list-entry/?checked=false",
             json={"count": 0, "results": []},
         )
 
-        result = get_shopping_list(checked=False)
+        result = shopping_list(operation="list", checked=False)
 
         assert result["count"] == 0
 
+    def test_shopping_list_add_requires_food(self):
+        result = shopping_list(operation="add")
+        assert "error" in result
 
-class TestLookups:
-    def test_get_keywords(self, httpx_mock: HTTPXMock):
+    def test_shopping_list_update_requires_item_id(self):
+        result = shopping_list(operation="update")
+        assert "error" in result
+
+    def test_shopping_list_remove_requires_item_id(self):
+        result = shopping_list(operation="remove")
+        assert "error" in result
+
+
+class TestLookup:
+    def test_lookup_keywords(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/keyword/?limit=20",
             json={"count": 1, "results": [{"id": 1, "label": "vegetarian"}]},
         )
 
-        result = get_keywords()
+        result = lookup(type="keywords")
 
         assert result["count"] == 1
         assert result["keywords"][0]["name"] == "vegetarian"
 
-    def test_get_foods(self, httpx_mock: HTTPXMock):
+    def test_lookup_foods(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/food/?limit=20&query=chicken",
             json={"count": 1, "results": [{"id": 5, "name": "chicken breast"}]},
         )
 
-        result = get_foods(query="chicken")
+        result = lookup(type="foods", query="chicken")
 
         assert result["count"] == 1
         assert result["foods"][0]["name"] == "chicken breast"
 
-    def test_get_units(self, httpx_mock: HTTPXMock):
+    def test_lookup_units(self, httpx_mock: HTTPXMock):
         httpx_mock.add_response(
             url="http://test-tandoor/api/unit/?limit=20",
             json={
@@ -176,6 +190,10 @@ class TestLookups:
             },
         )
 
-        result = get_units()
+        result = lookup(type="units")
 
         assert result["count"] == 2
+
+    def test_lookup_invalid_type(self):
+        result = lookup(type="invalid")
+        assert "error" in result

@@ -3,74 +3,33 @@
 Tandoor MCP Server - FastMCP implementation with HTTP transport.
 
 A Model Context Protocol server for interacting with Tandoor Recipe Manager.
-Provides tools for recipe management, meal planning, and shopping lists.
+Provides 4 consolidated tools for recipe management, meal planning, shopping lists, and lookups.
 """
 
-from typing import Optional
+from typing import Optional, Literal
 from fastmcp import FastMCP
 
 from tandoor_api import (
-    get_recipes as _get_recipes,
-    get_recipe_details as _get_recipe_details,
-    create_recipe as _create_recipe,
-    get_meal_types as _get_meal_types,
-    get_meal_plans as _get_meal_plans,
-    create_meal_plan as _create_meal_plan,
-    get_shopping_list as _get_shopping_list,
-    add_shopping_list_item as _add_shopping_list_item,
-    update_shopping_list_item as _update_shopping_list_item,
-    remove_shopping_list_item as _remove_shopping_list_item,
-    get_keywords as _get_keywords,
-    get_foods as _get_foods,
-    get_units as _get_units,
+    recipes as _recipes,
+    meal_plan as _meal_plan,
+    shopping_list as _shopping_list,
+    lookup as _lookup,
 )
 
 # Initialize FastMCP server with stateless HTTP for load balancing compatibility
 mcp = FastMCP("Tandoor Recipes", stateless_http=True)
 
 
-# Recipe Management Tools
 @mcp.tool
-def get_recipes(
+def tandoor_recipes(
+    operation: Literal["list", "get", "create"] = "list",
     query: Optional[str] = None,
     keywords: Optional[str] = None,
     foods: Optional[str] = None,
     rating: Optional[int] = None,
     limit: int = 10,
-) -> dict:
-    """
-    Search for recipes in Tandoor.
-
-    Args:
-        query: Search text for recipe names
-        keywords: Comma-separated keyword IDs to filter by
-        foods: Comma-separated food IDs to filter by
-        rating: Minimum rating (1-5)
-        limit: Maximum number of results (default 10)
-
-    Returns:
-        List of matching recipes with basic info
-    """
-    return _get_recipes(query=query, keywords=keywords, foods=foods, rating=rating, limit=limit)
-
-
-@mcp.tool
-def get_recipe_details(recipe: str) -> dict:
-    """
-    Get complete details for a specific recipe.
-
-    Args:
-        recipe: Recipe ID or name to look up
-
-    Returns:
-        Full recipe details including ingredients and instructions
-    """
-    return _get_recipe_details(recipe)
-
-
-@mcp.tool
-def create_recipe(
-    name: str,
+    recipe_id: Optional[str] = None,
+    name: Optional[str] = None,
     description: Optional[str] = None,
     servings: int = 4,
     working_time: int = 0,
@@ -79,21 +38,40 @@ def create_recipe(
     instructions: Optional[str] = None,
 ) -> dict:
     """
-    Create a new recipe in Tandoor.
+    Manage recipes in Tandoor Recipe Manager.
+
+    Operations:
+    - list: Search recipes (use query, keywords, foods, rating, limit)
+    - get: Get recipe details (use recipe_id)
+    - create: Create new recipe (use name, description, servings, working_time, waiting_time, ingredients, instructions)
 
     Args:
-        name: Recipe name
-        description: Brief description
-        servings: Number of servings (default 4)
-        working_time: Active preparation time in minutes
-        waiting_time: Passive waiting time in minutes
-        ingredients: Ingredients text (one per line, format: "amount unit food")
-        instructions: Step-by-step instructions
+        operation: The operation to perform (list, get, create)
+        query: Search text for recipe names (list)
+        keywords: Comma-separated keyword IDs to filter by (list)
+        foods: Comma-separated food IDs to filter by (list)
+        rating: Minimum rating 1-5 (list)
+        limit: Maximum results (list, default 10)
+        recipe_id: Recipe ID or name (get)
+        name: Recipe name (create)
+        description: Recipe description (create)
+        servings: Number of servings (create, default 4)
+        working_time: Active prep time in minutes (create)
+        waiting_time: Passive time in minutes (create)
+        ingredients: Ingredients, one per line as "amount unit food" (create)
+        instructions: Step-by-step instructions (create)
 
     Returns:
-        Created recipe details
+        Recipe data or operation result
     """
-    return _create_recipe(
+    return _recipes(
+        operation=operation,
+        query=query,
+        keywords=keywords,
+        foods=foods,
+        rating=rating,
+        limit=limit,
+        recipe_id=recipe_id,
         name=name,
         description=description,
         servings=servings,
@@ -104,177 +82,112 @@ def create_recipe(
     )
 
 
-# Meal Planning Tools
 @mcp.tool
-def get_meal_types() -> dict:
-    """
-    Get available meal types from Tandoor.
-
-    Returns:
-        List of meal types with IDs and names
-    """
-    return _get_meal_types()
-
-
-@mcp.tool
-def get_meal_plans(
+def tandoor_meal_plan(
+    operation: Literal["types", "list", "create"] = "list",
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     meal_type: Optional[int] = None,
-) -> dict:
-    """
-    Get meal plans from Tandoor.
-
-    Args:
-        from_date: Start date (YYYY-MM-DD format)
-        to_date: End date (YYYY-MM-DD format)
-        meal_type: Filter by meal type ID
-
-    Returns:
-        List of meal plan entries
-    """
-    return _get_meal_plans(from_date=from_date, to_date=to_date, meal_type=meal_type)
-
-
-@mcp.tool
-def create_meal_plan(
-    recipe: str,
-    date: str,
-    meal_type: int,
+    recipe: Optional[str] = None,
+    date: Optional[str] = None,
     servings: int = 4,
     note: Optional[str] = None,
 ) -> dict:
     """
-    Add a recipe to the meal plan.
+    Manage meal plans in Tandoor Recipe Manager.
+
+    Operations:
+    - types: Get available meal types (Breakfast, Lunch, Dinner, etc.)
+    - list: Get meal plans (use from_date, to_date, meal_type to filter)
+    - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note)
 
     Args:
-        recipe: Recipe ID or name
-        date: Date for the meal (YYYY-MM-DD format)
-        meal_type: Meal type ID (use get_meal_types to see options)
-        servings: Number of servings (default 4)
-        note: Optional note
+        operation: The operation to perform (types, list, create)
+        from_date: Start date YYYY-MM-DD (list)
+        to_date: End date YYYY-MM-DD (list)
+        meal_type: Meal type ID to filter or assign (list, create)
+        recipe: Recipe ID or name (create)
+        date: Date for meal YYYY-MM-DD (create)
+        servings: Number of servings (create, default 4)
+        note: Optional note (create)
 
     Returns:
-        Created meal plan entry
+        Meal types, meal plans, or operation result
     """
-    return _create_meal_plan(
-        recipe=recipe, date=date, meal_type=meal_type, servings=servings, note=note
+    return _meal_plan(
+        operation=operation,
+        from_date=from_date,
+        to_date=to_date,
+        meal_type=meal_type,
+        recipe=recipe,
+        date=date,
+        servings=servings,
+        note=note,
     )
 
 
-# Shopping List Tools
 @mcp.tool
-def get_shopping_list(checked: Optional[bool] = None) -> dict:
-    """
-    Get shopping list items.
-
-    Args:
-        checked: Filter by checked status (True, False, or None for all)
-
-    Returns:
-        List of shopping list items
-    """
-    return _get_shopping_list(checked=checked)
-
-
-@mcp.tool
-def add_shopping_list_item(
-    food: str,
+def tandoor_shopping_list(
+    operation: Literal["list", "add", "update", "remove"] = "list",
+    checked: Optional[bool] = None,
+    food: Optional[str] = None,
     amount: Optional[float] = None,
     unit: Optional[str] = None,
+    item_id: Optional[int] = None,
 ) -> dict:
     """
-    Add an item to the shopping list.
+    Manage shopping list in Tandoor Recipe Manager.
+
+    Operations:
+    - list: Get shopping list items (use checked to filter)
+    - add: Add item to list (use food, amount, unit)
+    - update: Update item (use item_id, amount, checked)
+    - remove: Remove item (use item_id)
 
     Args:
-        food: Food name or ID
-        amount: Quantity
-        unit: Unit name or ID
+        operation: The operation to perform (list, add, update, remove)
+        checked: Filter by checked status (list) or set checked status (update)
+        food: Food name or ID (add)
+        amount: Quantity (add, update)
+        unit: Unit name or ID (add)
+        item_id: Shopping list entry ID (update, remove)
 
     Returns:
-        Created shopping list entry
+        Shopping list items or operation result
     """
-    return _add_shopping_list_item(food=food, amount=amount, unit=unit)
+    return _shopping_list(
+        operation=operation,
+        checked=checked,
+        food=food,
+        amount=amount,
+        unit=unit,
+        item_id=item_id,
+    )
 
 
 @mcp.tool
-def update_shopping_list_item(
-    item_id: int,
-    amount: Optional[float] = None,
-    checked: Optional[bool] = None,
+def tandoor_lookup(
+    type: Literal["keywords", "foods", "units"],
+    query: Optional[str] = None,
+    limit: int = 20,
 ) -> dict:
     """
-    Update a shopping list item.
+    Look up reference data in Tandoor Recipe Manager.
+
+    Types:
+    - keywords: Search recipe keywords/tags
+    - foods: Search food ingredients
+    - units: Search measurement units
 
     Args:
-        item_id: Shopping list entry ID
-        amount: New quantity
-        checked: Mark as checked/unchecked
+        type: The type of data to look up (keywords, foods, units)
+        query: Search text to filter results
+        limit: Maximum results (default 20)
 
     Returns:
-        Updated item info
+        List of matching items with id and name
     """
-    return _update_shopping_list_item(item_id=item_id, amount=amount, checked=checked)
-
-
-@mcp.tool
-def remove_shopping_list_item(item_id: int) -> dict:
-    """
-    Remove an item from the shopping list.
-
-    Args:
-        item_id: Shopping list entry ID to remove
-
-    Returns:
-        Confirmation message
-    """
-    return _remove_shopping_list_item(item_id=item_id)
-
-
-# Lookup Tools
-@mcp.tool
-def get_keywords(query: Optional[str] = None, limit: int = 20) -> dict:
-    """
-    Search for keywords/tags in Tandoor.
-
-    Args:
-        query: Search text
-        limit: Maximum results
-
-    Returns:
-        List of keywords
-    """
-    return _get_keywords(query=query, limit=limit)
-
-
-@mcp.tool
-def get_foods(query: Optional[str] = None, limit: int = 20) -> dict:
-    """
-    Search for foods/ingredients in Tandoor.
-
-    Args:
-        query: Search text
-        limit: Maximum results
-
-    Returns:
-        List of foods
-    """
-    return _get_foods(query=query, limit=limit)
-
-
-@mcp.tool
-def get_units(query: Optional[str] = None, limit: int = 20) -> dict:
-    """
-    Search for measurement units in Tandoor.
-
-    Args:
-        query: Search text
-        limit: Maximum results
-
-    Returns:
-        List of units
-    """
-    return _get_units(query=query, limit=limit)
+    return _lookup(type=type, query=query, limit=limit)
 
 
 # Health check endpoint

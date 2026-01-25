@@ -6,7 +6,7 @@ Business logic separated from MCP decorators for testability.
 
 import os
 import httpx
-from typing import Optional
+from typing import Optional, Literal
 
 # Configuration
 TANDOOR_URL = os.environ.get("TANDOOR_URL", "http://web_recipes")
@@ -87,8 +87,51 @@ def resolve_unit_id(client: httpx.Client, unit_ref: str) -> Optional[int]:
     return None
 
 
-# Recipe Management
-def get_recipes(
+# =============================================================================
+# Consolidated Tool: recipes
+# =============================================================================
+def recipes(
+    operation: Literal["list", "get", "create"] = "list",
+    # For list operation
+    query: Optional[str] = None,
+    keywords: Optional[str] = None,
+    foods: Optional[str] = None,
+    rating: Optional[int] = None,
+    limit: int = 10,
+    # For get operation
+    recipe_id: Optional[str] = None,
+    # For create operation
+    name: Optional[str] = None,
+    description: Optional[str] = None,
+    servings: int = 4,
+    working_time: int = 0,
+    waiting_time: int = 0,
+    ingredients: Optional[str] = None,
+    instructions: Optional[str] = None,
+) -> dict:
+    """
+    Manage recipes in Tandoor.
+
+    Operations:
+    - list: Search recipes (use query, keywords, foods, rating, limit)
+    - get: Get recipe details (use recipe_id)
+    - create: Create new recipe (use name, description, servings, working_time, waiting_time, ingredients, instructions)
+    """
+    if operation == "list":
+        return _list_recipes(query, keywords, foods, rating, limit)
+    elif operation == "get":
+        if not recipe_id:
+            return {"error": "recipe_id is required for get operation"}
+        return _get_recipe(recipe_id)
+    elif operation == "create":
+        if not name:
+            return {"error": "name is required for create operation"}
+        return _create_recipe(name, description, servings, working_time, waiting_time, ingredients, instructions)
+    else:
+        return {"error": f"Unknown operation: {operation}"}
+
+
+def _list_recipes(
     query: Optional[str] = None,
     keywords: Optional[str] = None,
     foods: Optional[str] = None,
@@ -125,12 +168,12 @@ def get_recipes(
         }
 
 
-def get_recipe_details(recipe: str) -> dict:
+def _get_recipe(recipe_ref: str) -> dict:
     """Get complete details for a specific recipe."""
     with get_client() as client:
-        recipe_id = resolve_recipe_id(client, recipe)
+        recipe_id = resolve_recipe_id(client, recipe_ref)
         if not recipe_id:
-            return {"error": f"Recipe not found: {recipe}"}
+            return {"error": f"Recipe not found: {recipe_ref}"}
 
         response = client.get(f"/api/recipe/{recipe_id}/")
         response.raise_for_status()
@@ -171,7 +214,7 @@ def get_recipe_details(recipe: str) -> dict:
         }
 
 
-def create_recipe(
+def _create_recipe(
     name: str,
     description: Optional[str] = None,
     servings: int = 4,
@@ -251,8 +294,42 @@ def create_recipe(
         }
 
 
-# Meal Planning
-def get_meal_types() -> dict:
+# =============================================================================
+# Consolidated Tool: meal_plan
+# =============================================================================
+def meal_plan(
+    operation: Literal["types", "list", "create"] = "list",
+    # For list operation
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+    meal_type: Optional[int] = None,
+    # For create operation
+    recipe: Optional[str] = None,
+    date: Optional[str] = None,
+    servings: int = 4,
+    note: Optional[str] = None,
+) -> dict:
+    """
+    Manage meal plans in Tandoor.
+
+    Operations:
+    - types: Get available meal types
+    - list: Get meal plans (use from_date, to_date, meal_type to filter)
+    - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note)
+    """
+    if operation == "types":
+        return _get_meal_types()
+    elif operation == "list":
+        return _get_meal_plans(from_date, to_date, meal_type)
+    elif operation == "create":
+        if not recipe or not date or not meal_type:
+            return {"error": "recipe, date, and meal_type are required for create operation"}
+        return _create_meal_plan(recipe, date, meal_type, servings, note)
+    else:
+        return {"error": f"Unknown operation: {operation}"}
+
+
+def _get_meal_types() -> dict:
     """Get available meal types from Tandoor."""
     with get_client() as client:
         response = client.get("/api/meal-type/")
@@ -267,7 +344,7 @@ def get_meal_types() -> dict:
         }
 
 
-def get_meal_plans(
+def _get_meal_plans(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     meal_type: Optional[int] = None,
@@ -305,7 +382,7 @@ def get_meal_plans(
         }
 
 
-def create_meal_plan(
+def _create_meal_plan(
     recipe: str,
     date: str,
     meal_type: int,
@@ -337,8 +414,48 @@ def create_meal_plan(
         }
 
 
-# Shopping List
-def get_shopping_list(checked: Optional[bool] = None) -> dict:
+# =============================================================================
+# Consolidated Tool: shopping_list
+# =============================================================================
+def shopping_list(
+    operation: Literal["list", "add", "update", "remove"] = "list",
+    # For list operation
+    checked: Optional[bool] = None,
+    # For add operation
+    food: Optional[str] = None,
+    amount: Optional[float] = None,
+    unit: Optional[str] = None,
+    # For update/remove operations
+    item_id: Optional[int] = None,
+) -> dict:
+    """
+    Manage shopping list in Tandoor.
+
+    Operations:
+    - list: Get shopping list items (use checked to filter)
+    - add: Add item to list (use food, amount, unit)
+    - update: Update item (use item_id, amount, checked)
+    - remove: Remove item (use item_id)
+    """
+    if operation == "list":
+        return _get_shopping_list(checked)
+    elif operation == "add":
+        if not food:
+            return {"error": "food is required for add operation"}
+        return _add_shopping_list_item(food, amount, unit)
+    elif operation == "update":
+        if not item_id:
+            return {"error": "item_id is required for update operation"}
+        return _update_shopping_list_item(item_id, amount, checked)
+    elif operation == "remove":
+        if not item_id:
+            return {"error": "item_id is required for remove operation"}
+        return _remove_shopping_list_item(item_id)
+    else:
+        return {"error": f"Unknown operation: {operation}"}
+
+
+def _get_shopping_list(checked: Optional[bool] = None) -> dict:
     """Get shopping list items."""
     with get_client() as client:
         params = {}
@@ -369,7 +486,7 @@ def get_shopping_list(checked: Optional[bool] = None) -> dict:
         }
 
 
-def add_shopping_list_item(
+def _add_shopping_list_item(
     food: str,
     amount: Optional[float] = None,
     unit: Optional[str] = None,
@@ -406,7 +523,7 @@ def add_shopping_list_item(
         }
 
 
-def update_shopping_list_item(
+def _update_shopping_list_item(
     item_id: int,
     amount: Optional[float] = None,
     checked: Optional[bool] = None,
@@ -429,7 +546,7 @@ def update_shopping_list_item(
         }
 
 
-def remove_shopping_list_item(item_id: int) -> dict:
+def _remove_shopping_list_item(item_id: int) -> dict:
     """Remove an item from the shopping list."""
     with get_client() as client:
         response = client.delete(f"/api/shopping-list-entry/{item_id}/")
@@ -441,53 +558,50 @@ def remove_shopping_list_item(item_id: int) -> dict:
         }
 
 
-# Lookups
-def get_keywords(query: Optional[str] = None, limit: int = 20) -> dict:
-    """Search for keywords/tags in Tandoor."""
+# =============================================================================
+# Consolidated Tool: lookup
+# =============================================================================
+def lookup(
+    type: Literal["keywords", "foods", "units"],
+    query: Optional[str] = None,
+    limit: int = 20,
+) -> dict:
+    """
+    Look up reference data in Tandoor.
+
+    Types:
+    - keywords: Search recipe keywords/tags
+    - foods: Search food ingredients
+    - units: Search measurement units
+    """
     with get_client() as client:
         params = {"limit": limit}
         if query:
             params["query"] = query
 
-        response = client.get("/api/keyword/", params=params)
-        response.raise_for_status()
-        keywords = extract_results(response.json())
-
-        return {
-            "count": len(keywords),
-            "keywords": [{"id": k["id"], "name": k.get("label") or k.get("name")} for k in keywords],
-        }
-
-
-def get_foods(query: Optional[str] = None, limit: int = 20) -> dict:
-    """Search for foods/ingredients in Tandoor."""
-    with get_client() as client:
-        params = {"limit": limit}
-        if query:
-            params["query"] = query
-
-        response = client.get("/api/food/", params=params)
-        response.raise_for_status()
-        foods = extract_results(response.json())
-
-        return {
-            "count": len(foods),
-            "foods": [{"id": f["id"], "name": f["name"]} for f in foods],
-        }
-
-
-def get_units(query: Optional[str] = None, limit: int = 20) -> dict:
-    """Search for measurement units in Tandoor."""
-    with get_client() as client:
-        params = {"limit": limit}
-        if query:
-            params["query"] = query
-
-        response = client.get("/api/unit/", params=params)
-        response.raise_for_status()
-        units = extract_results(response.json())
-
-        return {
-            "count": len(units),
-            "units": [{"id": u["id"], "name": u["name"]} for u in units],
-        }
+        if type == "keywords":
+            response = client.get("/api/keyword/", params=params)
+            response.raise_for_status()
+            items = extract_results(response.json())
+            return {
+                "count": len(items),
+                "keywords": [{"id": k["id"], "name": k.get("label") or k.get("name")} for k in items],
+            }
+        elif type == "foods":
+            response = client.get("/api/food/", params=params)
+            response.raise_for_status()
+            items = extract_results(response.json())
+            return {
+                "count": len(items),
+                "foods": [{"id": f["id"], "name": f["name"]} for f in items],
+            }
+        elif type == "units":
+            response = client.get("/api/unit/", params=params)
+            response.raise_for_status()
+            items = extract_results(response.json())
+            return {
+                "count": len(items),
+                "units": [{"id": u["id"], "name": u["name"]} for u in items],
+            }
+        else:
+            return {"error": f"Unknown type: {type}"}
