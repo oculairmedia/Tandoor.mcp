@@ -23,6 +23,7 @@ def get_client() -> httpx.Client:
         headers={
             "Authorization": f"Bearer {TANDOOR_API_TOKEN}",
             "Content-Type": "application/json",
+            "Host": "localhost",  # Required for Docker internal network calls
         },
         timeout=30.0,
     )
@@ -35,6 +36,15 @@ def format_date(date_str: str) -> str:
     return date_str
 
 
+def extract_results(data) -> list:
+    """Extract results from paginated API response."""
+    if isinstance(data, dict) and "results" in data:
+        return data["results"]
+    if isinstance(data, list):
+        return data
+    return []
+
+
 def resolve_recipe_id(client: httpx.Client, recipe_ref: str) -> Optional[int]:
     """Resolve recipe name or ID to an ID."""
     if recipe_ref.isdigit():
@@ -42,7 +52,7 @@ def resolve_recipe_id(client: httpx.Client, recipe_ref: str) -> Optional[int]:
 
     response = client.get("/api/recipe/", params={"query": recipe_ref})
     response.raise_for_status()
-    recipes = response.json()
+    recipes = extract_results(response.json())
 
     if recipes and len(recipes) > 0:
         return recipes[0]["id"]
@@ -56,7 +66,7 @@ def resolve_food_id(client: httpx.Client, food_ref: str) -> Optional[int]:
 
     response = client.get("/api/food/", params={"query": food_ref})
     response.raise_for_status()
-    foods = response.json()
+    foods = extract_results(response.json())
 
     if foods and len(foods) > 0:
         return foods[0]["id"]
@@ -70,7 +80,7 @@ def resolve_unit_id(client: httpx.Client, unit_ref: str) -> Optional[int]:
 
     response = client.get("/api/unit/", params={"query": unit_ref})
     response.raise_for_status()
-    units = response.json()
+    units = extract_results(response.json())
 
     if units and len(units) > 0:
         return units[0]["id"]
@@ -99,7 +109,7 @@ def get_recipes(
 
         response = client.get("/api/recipe/", params=params)
         response.raise_for_status()
-        recipes = response.json()
+        recipes = extract_results(response.json())
 
         return {
             "count": len(recipes),
@@ -108,7 +118,7 @@ def get_recipes(
                     "id": r["id"],
                     "name": r["name"],
                     "rating": r.get("rating"),
-                    "keywords": [k["name"] for k in r.get("keywords", [])],
+                    "keywords": [k.get("label") or k.get("name") for k in r.get("keywords", [])],
                 }
                 for r in recipes
             ],
@@ -147,7 +157,7 @@ def get_recipe_details(recipe: str) -> dict:
             "working_time": r.get("working_time"),
             "waiting_time": r.get("waiting_time"),
             "rating": r.get("rating"),
-            "keywords": [k["name"] for k in r.get("keywords", [])],
+            "keywords": [k.get("label") or k.get("name") for k in r.get("keywords", [])],
             "ingredients": ingredients,
             "steps": [
                 {
@@ -247,7 +257,7 @@ def get_meal_types() -> dict:
     with get_client() as client:
         response = client.get("/api/meal-type/")
         response.raise_for_status()
-        types = response.json()
+        types = extract_results(response.json())
 
         return {
             "count": len(types),
@@ -274,7 +284,7 @@ def get_meal_plans(
 
         response = client.get("/api/meal-plan/", params=params)
         response.raise_for_status()
-        plans = response.json()
+        plans = extract_results(response.json())
 
         return {
             "count": len(plans),
@@ -337,7 +347,7 @@ def get_shopping_list(checked: Optional[bool] = None) -> dict:
 
         response = client.get("/api/shopping-list-entry/", params=params)
         response.raise_for_status()
-        items = response.json()
+        items = extract_results(response.json())
 
         return {
             "count": len(items),
@@ -441,11 +451,11 @@ def get_keywords(query: Optional[str] = None, limit: int = 20) -> dict:
 
         response = client.get("/api/keyword/", params=params)
         response.raise_for_status()
-        keywords = response.json()
+        keywords = extract_results(response.json())
 
         return {
             "count": len(keywords),
-            "keywords": [{"id": k["id"], "name": k["name"]} for k in keywords],
+            "keywords": [{"id": k["id"], "name": k.get("label") or k.get("name")} for k in keywords],
         }
 
 
@@ -458,7 +468,7 @@ def get_foods(query: Optional[str] = None, limit: int = 20) -> dict:
 
         response = client.get("/api/food/", params=params)
         response.raise_for_status()
-        foods = response.json()
+        foods = extract_results(response.json())
 
         return {
             "count": len(foods),
@@ -475,7 +485,7 @@ def get_units(query: Optional[str] = None, limit: int = 20) -> dict:
 
         response = client.get("/api/unit/", params=params)
         response.raise_for_status()
-        units = response.json()
+        units = extract_results(response.json())
 
         return {
             "count": len(units),

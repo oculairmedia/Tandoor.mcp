@@ -25,8 +25,8 @@ from tandoor_api import (
     get_units as _get_units,
 )
 
-# Initialize FastMCP server
-mcp = FastMCP("Tandoor Recipes")
+# Initialize FastMCP server with stateless HTTP for load balancing compatibility
+mcp = FastMCP("Tandoor Recipes", stateless_http=True)
 
 
 # Recipe Management Tools
