@@ -22,7 +22,7 @@ mcp = FastMCP("Tandoor Recipes", stateless_http=True)
 
 @mcp.tool
 def tandoor_recipes(
-    operation: Literal["list", "get", "create"] = "list",
+    operation: Literal["list", "get", "create", "import"] = "list",
     query: Optional[str] = None,
     keywords: Optional[str] = None,
     foods: Optional[str] = None,
@@ -36,6 +36,8 @@ def tandoor_recipes(
     waiting_time: int = 0,
     ingredients: Optional[str] = None,
     instructions: Optional[str] = None,
+    url: Optional[str] = None,
+    urls: Optional[list] = None,
 ) -> dict:
     """
     Manage recipes in Tandoor Recipe Manager.
@@ -44,9 +46,10 @@ def tandoor_recipes(
     - list: Search recipes (use query, keywords, foods, rating, limit)
     - get: Get recipe details (use recipe_id)
     - create: Create new recipe (use name, description, servings, working_time, waiting_time, ingredients, instructions)
+    - import: Import recipe(s) from URL (use url for single, urls for batch)
 
     Args:
-        operation: The operation to perform (list, get, create)
+        operation: The operation to perform (list, get, create, import)
         query: Search text for recipe names (list)
         keywords: Comma-separated keyword IDs to filter by (list)
         foods: Comma-separated food IDs to filter by (list)
@@ -60,6 +63,8 @@ def tandoor_recipes(
         waiting_time: Passive time in minutes (create)
         ingredients: Ingredients, one per line as "amount unit food" (create)
         instructions: Step-by-step instructions (create)
+        url: URL to import recipe from (import)
+        urls: List of URLs to batch import recipes (import)
 
     Returns:
         Recipe data or operation result
@@ -79,6 +84,8 @@ def tandoor_recipes(
         waiting_time=waiting_time,
         ingredients=ingredients,
         instructions=instructions,
+        url=url,
+        urls=urls,
     )
 
 

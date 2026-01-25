@@ -102,7 +102,7 @@ def resolve_unit_id(client: httpx.Client, unit_ref: str) -> Optional[int]:
 # Consolidated Tool: recipes
 # =============================================================================
 def recipes(
-    operation: Literal["list", "get", "create"] = "list",
+    operation: Literal["list", "get", "create", "import"] = "list",
     # For list operation
     query: Optional[str] = None,
     keywords: Optional[str] = None,
@@ -119,6 +119,9 @@ def recipes(
     waiting_time: int = 0,
     ingredients: Optional[str] = None,
     instructions: Optional[str] = None,
+    # For import operation
+    url: Optional[str] = None,
+    urls: Optional[list] = None,
 ) -> dict:
     """
     Manage recipes in Tandoor.
@@ -127,6 +130,7 @@ def recipes(
     - list: Search recipes (use query, keywords, foods, rating, limit)
     - get: Get recipe details (use recipe_id)
     - create: Create new recipe (use name, description, servings, working_time, waiting_time, ingredients, instructions)
+    - import: Import recipe(s) from URL (use url for single, urls for batch)
     """
     if operation == "list":
         return _list_recipes(query, keywords, foods, rating, limit)
@@ -134,6 +138,13 @@ def recipes(
         if not recipe_id:
             return {"error": "recipe_id is required for get operation"}
         return _get_recipe(recipe_id)
+    elif operation == "import":
+        if urls:
+            return _import_recipes_batch(urls)
+        elif url:
+            return _import_recipe(url)
+        else:
+            return {"error": "url or urls is required for import operation"}
     elif operation == "create":
         if not name:
             return {"error": "name is required for create operation"}
@@ -305,6 +316,69 @@ def _create_recipe(
             "name": name,
             "message": f"Recipe '{name}' created successfully",
         }
+
+
+def _import_recipe(source_url: str) -> dict:
+    """Import a recipe from a URL."""
+    with get_client() as client:
+        # Scrape recipe from URL
+        response = client.post("/api/recipe-from-source/", json={"url": source_url}, timeout=60.0)
+        response.raise_for_status()
+        data = response.json()
+
+        if data.get("error"):
+            return {"success": False, "url": source_url, "error": data.get("msg", "Import failed")}
+
+        # Check if already imported
+        if data.get("recipe_id"):
+            return {
+                "success": True,
+                "id": data["recipe_id"],
+                "name": data["recipe"]["name"],
+                "url": recipe_urls(data["recipe_id"]).get("url"),
+                "message": "Recipe already exists",
+                "duplicate": True,
+            }
+
+        # Create the recipe from scraped data
+        recipe_data = data["recipe"]
+        create_response = client.post("/api/recipe/", json=recipe_data)
+        create_response.raise_for_status()
+        created = create_response.json()
+
+        return {
+            "success": True,
+            "id": created["id"],
+            "name": created["name"],
+            **recipe_urls(created["id"]),
+            "message": f"Recipe '{created['name']}' imported successfully",
+        }
+
+
+def _import_recipes_batch(source_urls: list) -> dict:
+    """Import multiple recipes from URLs."""
+    results = []
+    success_count = 0
+    error_count = 0
+
+    for url in source_urls:
+        try:
+            result = _import_recipe(url)
+            results.append(result)
+            if result.get("success"):
+                success_count += 1
+            else:
+                error_count += 1
+        except Exception as e:
+            results.append({"success": False, "url": url, "error": str(e)})
+            error_count += 1
+
+    return {
+        "total": len(source_urls),
+        "success": success_count,
+        "errors": error_count,
+        "results": results,
+    }
 
 
 # =============================================================================
