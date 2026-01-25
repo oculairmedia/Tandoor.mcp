@@ -361,7 +361,33 @@ def _import_recipe(source_url: str) -> dict:
 
         # Download and upload recipe image if available
         image_uploaded = False
-        image_url = recipe_data.get("image_url") or (data.get("images", [None])[0] if data.get("images") else None)
+        image_url = recipe_data.get("image_url")
+
+        # If no main image, try to find best from images array
+        if not image_url and data.get("images"):
+            import re
+            images = data["images"]
+
+            # Find largest image or one without size suffix
+            best_image = None
+            best_size = 0
+
+            for img in images:
+                # Check for WordPress-style size suffix (e.g., -160x160.jpg)
+                size_match = re.search(r'-(\d+)x(\d+)\.[a-z]+$', img, re.I)
+                if size_match:
+                    size = int(size_match.group(1)) * int(size_match.group(2))
+                    if size > best_size:
+                        best_size = size
+                        # Try to get full resolution by removing size suffix
+                        full_res = re.sub(r'-\d+x\d+(\.[a-z]+)$', r'\1', img, flags=re.I)
+                        best_image = full_res
+                else:
+                    # No size suffix - likely full resolution
+                    best_image = img
+                    break
+
+            image_url = best_image or images[0]
 
         if image_url:
             try:
