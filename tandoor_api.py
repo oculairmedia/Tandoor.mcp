@@ -10,6 +10,7 @@ from typing import Optional, Literal
 
 # Configuration
 TANDOOR_URL = os.environ.get("TANDOOR_URL", "http://web_recipes")
+TANDOOR_PUBLIC_URL = os.environ.get("TANDOOR_PUBLIC_URL", "")  # e.g., https://recipes.oculair.ca
 TANDOOR_API_TOKEN = os.environ.get("TANDOOR_API_TOKEN") or os.environ.get("TANDOOR_API_KEY")
 
 
@@ -34,6 +35,16 @@ def format_date(date_str: str) -> str:
     if "T" not in date_str:
         return f"{date_str}T00:00:00"
     return date_str
+
+
+def recipe_urls(recipe_id: int) -> dict:
+    """Generate public URLs for a recipe."""
+    urls = {}
+    if TANDOOR_PUBLIC_URL:
+        base = TANDOOR_PUBLIC_URL.rstrip('/')
+        urls["url"] = f"{base}/recipe/{recipe_id}"
+        urls["kitshn_url"] = f"https://x.kitshn.app/#{base}/recipe/{recipe_id}"
+    return urls
 
 
 def extract_results(data) -> list:
@@ -160,6 +171,7 @@ def _list_recipes(
                 {
                     "id": r["id"],
                     "name": r["name"],
+                    **recipe_urls(r["id"]),
                     "rating": r.get("rating"),
                     "keywords": [k.get("label") or k.get("name") for k in r.get("keywords", [])],
                 }
@@ -194,6 +206,7 @@ def _get_recipe(recipe_ref: str) -> dict:
         return {
             "id": r["id"],
             "name": r["name"],
+            **recipe_urls(r["id"]),
             "description": r.get("description"),
             "servings": r.get("servings"),
             "servings_text": r.get("servings_text"),
