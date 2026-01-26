@@ -42,6 +42,7 @@ def tandoor_recipes(
     to_date: Optional[str] = None,
     log_rating: Optional[int] = None,
     comment: Optional[str] = None,
+    logs: Optional[list] = None,
     mode: Optional[str] = None,
     min_match: Optional[float] = None,
 ) -> dict:
@@ -54,7 +55,7 @@ def tandoor_recipes(
     - create: Create new recipe (use name, description, servings, working_time, waiting_time, ingredients, instructions)
     - import: Import recipe(s) from URL (use url for single, urls for batch)
     - history: Get cooking history (use recipe_id, from_date, to_date, limit)
-    - log: Log a cooked recipe (use recipe_id, servings, log_rating, comment)
+    - log: Log a cooked recipe (use recipe_id, servings, log_rating, comment) or bulk (use logs list)
     - suggest: Suggest recipes based on pantry (use mode, min_match, limit, keywords)
 
     Args:
@@ -78,6 +79,7 @@ def tandoor_recipes(
         to_date: End date YYYY-MM-DD (history)
         log_rating: Rating 1-5 for cooked recipe (log)
         comment: Notes about the cooking (log)
+        logs: Bulk log list [{"recipe_id": "1", "servings": 4, "rating": 5, "comment": "..."}]
         mode: "full-match" or "best-match" (suggest, default best-match)
         min_match: Minimum match percentage 0.0-1.0 (suggest, default 0.5)
 
@@ -105,6 +107,7 @@ def tandoor_recipes(
         to_date=to_date,
         log_rating=log_rating,
         comment=comment,
+        logs=logs,
         mode=mode,
         min_match=min_match,
     )
@@ -120,9 +123,11 @@ def tandoor_meal_plan(
     date: Optional[str] = None,
     servings: int = 4,
     note: Optional[str] = None,
+    meals: Optional[list] = None,
     type_name: Optional[str] = None,
     type_order: int = 0,
     meal_plan_id: Optional[int] = None,
+    meal_plan_ids: Optional[list] = None,
 ) -> dict:
     """
     Manage meal plans in Tandoor Recipe Manager.
@@ -130,9 +135,9 @@ def tandoor_meal_plan(
     Operations:
     - types: Get available meal types (Breakfast, Lunch, Dinner, etc.)
     - list: Get meal plans (use from_date, to_date, meal_type to filter)
-    - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note)
+    - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note) or bulk (use meals list)
     - create_type: Create a new meal type (use type_name, type_order)
-    - delete: Delete a meal plan entry (use meal_plan_id)
+    - delete: Delete meal plan entry (use meal_plan_id) or bulk (use meal_plan_ids list)
 
     Args:
         operation: The operation to perform (types, list, create, create_type, delete)
@@ -143,9 +148,11 @@ def tandoor_meal_plan(
         date: Date for meal YYYY-MM-DD (create)
         servings: Number of servings (create, default 4)
         note: Optional note (create)
+        meals: Bulk create list [{"recipe": "...", "date": "...", "meal_type": 1, "servings": 4}]
         type_name: Name for new meal type (create_type)
         type_order: Display order for new meal type (create_type, default 0)
         meal_plan_id: Meal plan entry ID (delete)
+        meal_plan_ids: Bulk delete list of meal plan IDs
 
     Returns:
         Meal types, meal plans, or operation result
@@ -159,9 +166,11 @@ def tandoor_meal_plan(
         date=date,
         servings=servings,
         note=note,
+        meals=meals,
         type_name=type_name,
         type_order=type_order,
         meal_plan_id=meal_plan_id,
+        meal_plan_ids=meal_plan_ids,
     )
 
 
@@ -172,6 +181,7 @@ def tandoor_shopping_list(
     food: Optional[str] = None,
     amount: Optional[float] = None,
     unit: Optional[str] = None,
+    add_items: Optional[list] = None,
     item_id: Optional[int] = None,
     item_ids: Optional[list] = None,
     items: Optional[list] = None,
@@ -182,9 +192,9 @@ def tandoor_shopping_list(
 
     Operations:
     - list: Get shopping list items (use checked to filter)
-    - add: Add item to list (use food, amount, unit)
+    - add: Add item to list (use food, amount, unit) or bulk (use add_items list)
     - update: Update item (use item_id, amount, checked)
-    - remove: Remove item (use item_id)
+    - remove: Remove item (use item_id) or bulk (use item_ids list)
     - check: Bulk check/uncheck items (use item_ids or items, checked)
     - clear: Clear checked items (use update_pantry to sync with inventory)
 
@@ -194,8 +204,9 @@ def tandoor_shopping_list(
         food: Food name or ID (add)
         amount: Quantity (add, update)
         unit: Unit name or ID (add)
+        add_items: Bulk add list [{"food": "...", "amount": 1, "unit": "..."}]
         item_id: Shopping list entry ID (update, remove)
-        item_ids: List of item IDs to check/uncheck (check)
+        item_ids: List of item IDs (check, remove bulk)
         items: List of food names to check/uncheck (check)
         update_pantry: Mark cleared items as on-hand in pantry (clear, default True)
 
@@ -208,6 +219,7 @@ def tandoor_shopping_list(
         food=food,
         amount=amount,
         unit=unit,
+        add_items=add_items,
         item_id=item_id,
         item_ids=item_ids,
         items=items,
@@ -224,6 +236,7 @@ def tandoor_lookup(
     food_id: Optional[int] = None,
     food_name: Optional[str] = None,
     on_hand: Optional[bool] = None,
+    pantry_items: Optional[list] = None,
 ) -> dict:
     """
     Look up reference data in Tandoor Recipe Manager.
@@ -242,6 +255,7 @@ def tandoor_lookup(
         food_id: For pantry update - food ID to update
         food_name: For pantry update - food name to update (resolved to ID)
         on_hand: For pantry update - set on-hand status (True/False)
+        pantry_items: Bulk update list [{"food_id": 1, "on_hand": true}, {"food_name": "salt", "on_hand": false}]
 
     Returns:
         List of matching items with id and name
@@ -254,6 +268,7 @@ def tandoor_lookup(
         food_id=food_id,
         food_name=food_name,
         on_hand=on_hand,
+        pantry_items=pantry_items,
     )
 
 

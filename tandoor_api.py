@@ -125,9 +125,10 @@ def recipes(
     # For history operation
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
-    # For log operation
+    # For log operation (single or bulk)
     log_rating: Optional[int] = None,
     comment: Optional[str] = None,
+    logs: Optional[list] = None,  # Bulk log: [{"recipe_id": "1", "servings": 4, "rating": 5, "comment": "..."}]
     # For suggest operation
     mode: Optional[str] = None,
     min_match: Optional[float] = None,
@@ -141,7 +142,7 @@ def recipes(
     - create: Create new recipe (use name, description, servings, working_time, waiting_time, ingredients, instructions)
     - import: Import recipe(s) from URL (use url for single, urls for batch)
     - history: Get cooking history (use recipe_id, from_date, to_date, limit)
-    - log: Log a cooked recipe (use recipe_id, servings, log_rating, comment)
+    - log: Log a cooked recipe (use recipe_id, servings, log_rating, comment) or bulk (use logs list)
     - suggest: Suggest recipes based on pantry (use mode, min_match, limit, keywords)
     """
     if operation == "list":
@@ -164,6 +165,8 @@ def recipes(
     elif operation == "history":
         return _get_cook_history(recipe_id, from_date, to_date, limit)
     elif operation == "log":
+        if logs:
+            return _log_cooked_recipes_bulk(logs)
         if not recipe_id:
             return {"error": "recipe_id is required for log operation"}
         return _log_cooked_recipe(recipe_id, servings, log_rating, comment)
@@ -665,6 +668,62 @@ def _log_cooked_recipe(
         }
 
 
+def _log_cooked_recipes_bulk(logs: list) -> dict:
+    """Bulk log multiple cooked recipes."""
+    if not logs:
+        return {"error": "logs list is required and cannot be empty"}
+
+    with get_client() as client:
+        results = []
+        errors = []
+
+        for i, log_entry in enumerate(logs):
+            recipe_id = log_entry.get("recipe_id")
+            if not recipe_id:
+                errors.append({"index": i, "error": "recipe_id is required"})
+                continue
+
+            resolved_id = resolve_recipe_id(client, str(recipe_id))
+            if not resolved_id:
+                errors.append({"index": i, "error": f"Recipe not found: {recipe_id}"})
+                continue
+
+            log_data = {
+                "recipe": resolved_id,
+                "servings": log_entry.get("servings", 4),
+            }
+
+            rating = log_entry.get("rating")
+            if rating is not None:
+                if rating < 1 or rating > 5:
+                    errors.append({"index": i, "error": "Rating must be between 1 and 5"})
+                    continue
+                log_data["rating"] = rating
+
+            comment = log_entry.get("comment")
+            if comment:
+                log_data["comment"] = comment
+
+            try:
+                response = client.post("/api/cook-log/", json=log_data)
+                response.raise_for_status()
+                log = response.json()
+                results.append({
+                    "id": log["id"],
+                    "recipe_id": resolved_id,
+                    "created_at": log.get("created_at"),
+                })
+            except Exception as e:
+                errors.append({"index": i, "recipe_id": recipe_id, "error": str(e)})
+
+        return {
+            "success": len(errors) == 0,
+            "logged_count": len(results),
+            "logs": results,
+            "errors": errors if errors else None,
+        }
+
+
 def _suggest_recipes(
     mode: Optional[str] = None,
     min_match: Optional[float] = None,
@@ -764,16 +823,18 @@ def meal_plan(
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     meal_type: Optional[int] = None,
-    # For create operation
+    # For create operation (single or bulk)
     recipe: Optional[str] = None,
     date: Optional[str] = None,
     servings: int = 4,
     note: Optional[str] = None,
+    meals: Optional[list] = None,  # Bulk create: [{"recipe": "...", "date": "...", "meal_type": 1, "servings": 4}]
     # For create_type operation
     type_name: Optional[str] = None,
     type_order: int = 0,
-    # For delete operation
+    # For delete operation (single or bulk)
     meal_plan_id: Optional[int] = None,
+    meal_plan_ids: Optional[list] = None,  # Bulk delete: [1, 2, 3]
 ) -> dict:
     """
     Manage meal plans in Tandoor.
@@ -781,15 +842,17 @@ def meal_plan(
     Operations:
     - types: Get available meal types
     - list: Get meal plans (use from_date, to_date, meal_type to filter)
-    - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note)
+    - create: Add recipe to meal plan (use recipe, date, meal_type, servings, note) or bulk (use meals list)
     - create_type: Create a new meal type (use type_name, type_order)
-    - delete: Delete a meal plan entry (use meal_plan_id)
+    - delete: Delete meal plan entry (use meal_plan_id) or bulk (use meal_plan_ids list)
     """
     if operation == "types":
         return _get_meal_types()
     elif operation == "list":
         return _get_meal_plans(from_date, to_date, meal_type)
     elif operation == "create":
+        if meals:
+            return _create_meal_plans_bulk(meals)
         if not recipe or not date or not meal_type:
             return {"error": "recipe, date, and meal_type are required for create operation"}
         return _create_meal_plan(recipe, date, meal_type, servings, note)
@@ -798,6 +861,8 @@ def meal_plan(
             return {"error": "type_name is required for create_type operation"}
         return _create_meal_type(type_name, type_order)
     elif operation == "delete":
+        if meal_plan_ids:
+            return _delete_meal_plans_bulk(meal_plan_ids)
         if not meal_plan_id:
             return {"error": "meal_plan_id is required for delete operation"}
         return _delete_meal_plan(meal_plan_id)
@@ -930,6 +995,82 @@ def _delete_meal_plan(meal_plan_id: int) -> dict:
         }
 
 
+def _create_meal_plans_bulk(meals: list) -> dict:
+    """Bulk create meal plan entries."""
+    if not meals:
+        return {"error": "meals list is required and cannot be empty"}
+
+    with get_client() as client:
+        results = []
+        errors = []
+
+        for i, meal in enumerate(meals):
+            recipe = meal.get("recipe")
+            date = meal.get("date")
+            meal_type = meal.get("meal_type")
+
+            if not recipe or not date or not meal_type:
+                errors.append({"index": i, "error": "recipe, date, and meal_type are required"})
+                continue
+
+            recipe_id = resolve_recipe_id(client, str(recipe))
+            if not recipe_id:
+                errors.append({"index": i, "error": f"Recipe not found: {recipe}"})
+                continue
+
+            meal_data = {
+                "recipe": recipe_id,
+                "from_date": format_date(date),
+                "meal_type": meal_type,
+                "servings": str(meal.get("servings", 4)),
+                "note": meal.get("note", ""),
+            }
+
+            try:
+                response = client.post("/api/meal-plan/", json=meal_data)
+                response.raise_for_status()
+                plan = response.json()
+                results.append({
+                    "id": plan["id"],
+                    "date": date,
+                    "recipe_id": recipe_id,
+                })
+            except Exception as e:
+                errors.append({"index": i, "recipe": recipe, "error": str(e)})
+
+        return {
+            "success": len(errors) == 0,
+            "created_count": len(results),
+            "meal_plans": results,
+            "errors": errors if errors else None,
+        }
+
+
+def _delete_meal_plans_bulk(meal_plan_ids: list) -> dict:
+    """Bulk delete meal plan entries."""
+    if not meal_plan_ids:
+        return {"error": "meal_plan_ids list is required and cannot be empty"}
+
+    with get_client() as client:
+        deleted = []
+        errors = []
+
+        for meal_plan_id in meal_plan_ids:
+            try:
+                response = client.delete(f"/api/meal-plan/{meal_plan_id}/")
+                response.raise_for_status()
+                deleted.append(meal_plan_id)
+            except Exception as e:
+                errors.append({"id": meal_plan_id, "error": str(e)})
+
+        return {
+            "success": len(errors) == 0,
+            "deleted_count": len(deleted),
+            "deleted_ids": deleted,
+            "errors": errors if errors else None,
+        }
+
+
 # =============================================================================
 # Consolidated Tool: shopping_list
 # =============================================================================
@@ -937,13 +1078,14 @@ def shopping_list(
     operation: Literal["list", "add", "update", "remove", "check", "clear"] = "list",
     # For list operation
     checked: Optional[bool] = None,
-    # For add operation
+    # For add operation (single or bulk)
     food: Optional[str] = None,
     amount: Optional[float] = None,
     unit: Optional[str] = None,
+    add_items: Optional[list] = None,  # Bulk add: [{"food": "...", "amount": 1, "unit": "..."}]
     # For update/remove operations
     item_id: Optional[int] = None,
-    # For check operation
+    # For check/remove operation (bulk)
     item_ids: Optional[list] = None,
     items: Optional[list] = None,
     # For clear operation
@@ -954,15 +1096,17 @@ def shopping_list(
 
     Operations:
     - list: Get shopping list items (use checked to filter)
-    - add: Add item to list (use food, amount, unit)
+    - add: Add item to list (use food, amount, unit) or bulk (use add_items list)
     - update: Update item (use item_id, amount, checked)
-    - remove: Remove item (use item_id)
+    - remove: Remove item (use item_id) or bulk (use item_ids list)
     - check: Bulk check/uncheck items (use item_ids or items, checked)
     - clear: Clear checked items (use update_pantry to sync with inventory)
     """
     if operation == "list":
         return _get_shopping_list(checked)
     elif operation == "add":
+        if add_items:
+            return _add_shopping_list_items_bulk(add_items)
         if not food:
             return {"error": "food is required for add operation"}
         return _add_shopping_list_item(food, amount, unit)
@@ -971,6 +1115,8 @@ def shopping_list(
             return {"error": "item_id is required for update operation"}
         return _update_shopping_list_item(item_id, amount, checked)
     elif operation == "remove":
+        if item_ids:
+            return _remove_shopping_list_items_bulk(item_ids)
         if not item_id:
             return {"error": "item_id is required for remove operation"}
         return _remove_shopping_list_item(item_id)
@@ -1090,6 +1236,87 @@ def _remove_shopping_list_item(item_id: int) -> dict:
         return {
             "success": True,
             "message": f"Removed item {item_id} from shopping list",
+        }
+
+
+def _add_shopping_list_items_bulk(add_items: list) -> dict:
+    """Bulk add items to the shopping list."""
+    if not add_items:
+        return {"error": "add_items list is required and cannot be empty"}
+
+    with get_client() as client:
+        results = []
+        errors = []
+
+        for i, item in enumerate(add_items):
+            food = item.get("food")
+            if not food:
+                errors.append({"index": i, "error": "food is required"})
+                continue
+
+            amount = item.get("amount")
+            unit = item.get("unit")
+
+            food_id = resolve_food_id(client, str(food))
+
+            item_data = {
+                "amount": amount,
+                "checked": False,
+            }
+
+            if food_id:
+                item_data["food"] = {"id": food_id}
+            else:
+                item_data["food"] = {"name": food}
+
+            if unit:
+                unit_id = resolve_unit_id(client, str(unit))
+                if unit_id:
+                    item_data["unit"] = {"id": unit_id}
+                else:
+                    item_data["unit"] = {"name": unit}
+
+            try:
+                response = client.post("/api/shopping-list-entry/", json=item_data)
+                response.raise_for_status()
+                result = response.json()
+                results.append({
+                    "id": result["id"],
+                    "food": food,
+                })
+            except Exception as e:
+                errors.append({"index": i, "food": food, "error": str(e)})
+
+        return {
+            "success": len(errors) == 0,
+            "added_count": len(results),
+            "items": results,
+            "errors": errors if errors else None,
+        }
+
+
+def _remove_shopping_list_items_bulk(item_ids: list) -> dict:
+    """Bulk remove items from the shopping list."""
+    if not item_ids:
+        return {"error": "item_ids list is required and cannot be empty"}
+
+    with get_client() as client:
+        removed = []
+        errors = []
+
+        for item_id in item_ids:
+            try:
+                response = client.delete(f"/api/shopping-list-entry/{item_id}/")
+                response.raise_for_status()
+                removed.append(item_id)
+            except Exception as e:
+                errors.append({"id": item_id, "error": str(e)})
+
+        return {
+            "success": len(errors) == 0,
+            "removed_count": len(removed),
+            "removed_ids": removed,
+            "errors": errors if errors else None,
         }
 
 
@@ -1218,11 +1445,12 @@ def lookup(
     type: Literal["keywords", "foods", "units", "pantry"],
     query: Optional[str] = None,
     limit: int = 20,
-    # For pantry type
+    # For pantry type (single or bulk update)
     action: Optional[str] = None,
     food_id: Optional[int] = None,
     food_name: Optional[str] = None,
     on_hand: Optional[bool] = None,
+    pantry_items: Optional[list] = None,  # Bulk update: [{"food_id": 1, "on_hand": true}, {"food_name": "salt", "on_hand": false}]
 ) -> dict:
     """
     Look up reference data in Tandoor.
@@ -1231,7 +1459,7 @@ def lookup(
     - keywords: Search recipe keywords/tags
     - foods: Search food ingredients
     - units: Search measurement units
-    - pantry: View/update pantry inventory (use action='list' or action='update')
+    - pantry: View/update pantry inventory (use action='list' or action='update', pantry_items for bulk)
     """
     with get_client() as client:
         params = {"limit": limit}
@@ -1272,7 +1500,7 @@ def lookup(
                 "units": [{"id": u["id"], "name": u["name"]} for u in items],
             }
         elif type == "pantry":
-            return _pantry_operation(client, action or "list", query, limit, food_id, food_name, on_hand)
+            return _pantry_operation(client, action or "list", query, limit, food_id, food_name, on_hand, pantry_items)
         else:
             return {"error": f"Unknown type: {type}"}
 
@@ -1285,6 +1513,7 @@ def _pantry_operation(
     food_id: Optional[int],
     food_name: Optional[str],
     on_hand: Optional[bool],
+    pantry_items: Optional[list] = None,
 ) -> dict:
     """Handle pantry list and update operations."""
     if action == "list":
@@ -1313,6 +1542,58 @@ def _pantry_operation(
         }
 
     elif action == "update":
+        # Bulk update if pantry_items provided
+        if pantry_items:
+            results = []
+            errors = []
+
+            for i, item in enumerate(pantry_items):
+                item_food_id = item.get("food_id")
+                item_food_name = item.get("food_name")
+                item_on_hand = item.get("on_hand")
+
+                if item_on_hand is None:
+                    errors.append({"index": i, "error": "on_hand is required"})
+                    continue
+
+                resolved_id = item_food_id
+                resolved_name = item_food_name
+
+                if not resolved_id and item_food_name:
+                    resolved_id = resolve_food_id(client, item_food_name)
+                    if not resolved_id:
+                        errors.append({"index": i, "error": f"Food not found: {item_food_name}"})
+                        continue
+
+                if not resolved_id:
+                    errors.append({"index": i, "error": "food_id or food_name is required"})
+                    continue
+
+                # Get current food name if we only have ID
+                if not resolved_name:
+                    food_response = client.get(f"/api/food/{resolved_id}/")
+                    if food_response.status_code == 200:
+                        resolved_name = food_response.json().get("name", "")
+
+                try:
+                    response = client.patch(f"/api/food/{resolved_id}/", json={"food_onhand": item_on_hand})
+                    response.raise_for_status()
+                    results.append({
+                        "food_id": resolved_id,
+                        "food_name": resolved_name,
+                        "on_hand": item_on_hand,
+                    })
+                except Exception as e:
+                    errors.append({"index": i, "food_id": resolved_id, "error": str(e)})
+
+            return {
+                "success": len(errors) == 0,
+                "updated_count": len(results),
+                "items": results,
+                "errors": errors if errors else None,
+            }
+
+        # Single update
         if on_hand is None:
             return {"error": "on_hand is required for update action"}
 
