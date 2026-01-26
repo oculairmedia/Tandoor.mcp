@@ -6,7 +6,7 @@ A Model Context Protocol server for interacting with Tandoor Recipe Manager.
 Provides 4 consolidated tools for recipe management, meal planning, shopping lists, and lookups.
 """
 
-from typing import Optional, Literal
+from typing import Optional, Literal, List, Any
 from fastmcp import FastMCP
 
 from tandoor_api import (
@@ -37,12 +37,12 @@ def tandoor_recipes(
     ingredients: Optional[str] = None,
     instructions: Optional[str] = None,
     url: Optional[str] = None,
-    urls: Optional[list] = None,
+    urls: Optional[List[str]] = None,
     from_date: Optional[str] = None,
     to_date: Optional[str] = None,
     log_rating: Optional[int] = None,
     comment: Optional[str] = None,
-    logs: Optional[list] = None,
+    logs: Optional[List[dict]] = None,
     mode: Optional[str] = None,
     min_match: Optional[float] = None,
 ) -> dict:
@@ -123,11 +123,11 @@ def tandoor_meal_plan(
     date: Optional[str] = None,
     servings: int = 4,
     note: Optional[str] = None,
-    meals: Optional[list] = None,
+    meals: Optional[List[dict]] = None,
     type_name: Optional[str] = None,
     type_order: int = 0,
     meal_plan_id: Optional[int] = None,
-    meal_plan_ids: Optional[list] = None,
+    meal_plan_ids: Optional[List[int]] = None,
 ) -> dict:
     """
     Manage meal plans in Tandoor Recipe Manager.
@@ -181,10 +181,10 @@ def tandoor_shopping_list(
     food: Optional[str] = None,
     amount: Optional[float] = None,
     unit: Optional[str] = None,
-    add_items: Optional[list] = None,
+    add_items: Optional[List[dict]] = None,
     item_id: Optional[int] = None,
-    item_ids: Optional[list] = None,
-    items: Optional[list] = None,
+    item_ids: Optional[List[int]] = None,
+    items: Optional[List[str]] = None,
     update_pantry: bool = True,
 ) -> dict:
     """
@@ -236,7 +236,7 @@ def tandoor_lookup(
     food_id: Optional[int] = None,
     food_name: Optional[str] = None,
     on_hand: Optional[bool] = None,
-    pantry_items: Optional[list] = None,
+    pantry_items: Optional[List[dict]] = None,
 ) -> dict:
     """
     Look up reference data in Tandoor Recipe Manager.
