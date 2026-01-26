@@ -484,6 +484,128 @@ class TestRecipes:
         with pytest.raises(httpx.HTTPStatusError):
             recipes(operation="import", url="https://example.com/source")
 
+    # --- New tests for history, log, suggest ---
+
+    def test_recipes_history(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/cook-log/",
+            json={
+                "count": 2,
+                "results": [
+                    {"id": 1, "recipe": 5, "recipe_name": "Pasta", "created_at": "2024-01-15T18:00:00Z", "servings": 2, "rating": 4, "comment": "Good"},
+                    {"id": 2, "recipe": 7, "recipe_name": "Soup", "created_at": "2024-01-10T12:00:00Z", "servings": 4, "rating": 5, "comment": None},
+                ],
+            },
+        )
+
+        result = recipes(operation="history")
+
+        assert result["total"] == 2
+        assert result["cook_logs"][0]["recipe_name"] == "Pasta"
+        assert result["cook_logs"][0]["rating"] == 4
+
+    def test_recipes_history_with_date_filter(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/cook-log/",
+            json={
+                "count": 3,
+                "results": [
+                    {"id": 1, "recipe": 5, "created_at": "2024-01-20T18:00:00Z", "servings": 2, "rating": 4, "comment": None},
+                    {"id": 2, "recipe": 7, "created_at": "2024-01-15T12:00:00Z", "servings": 4, "rating": 5, "comment": None},
+                    {"id": 3, "recipe": 9, "created_at": "2024-01-05T12:00:00Z", "servings": 1, "rating": 3, "comment": None},
+                ],
+            },
+        )
+
+        result = recipes(operation="history", from_date="2024-01-10", to_date="2024-01-18")
+
+        assert result["total"] == 1
+        assert result["cook_logs"][0]["id"] == 2
+
+    def test_recipes_history_with_recipe_filter(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/cook-log/?recipe=5",
+            json={
+                "count": 1,
+                "results": [
+                    {"id": 1, "recipe": 5, "created_at": "2024-01-15T18:00:00Z", "servings": 2, "rating": 4, "comment": None},
+                ],
+            },
+        )
+
+        result = recipes(operation="history", recipe_id="5")
+
+        assert result["total"] == 1
+
+    def test_recipes_log_requires_recipe_id(self):
+        result = recipes(operation="log")
+        assert "error" in result
+
+    def test_recipes_log(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/recipe/?query=Pasta",
+            json={"count": 1, "results": [{"id": 5, "name": "Pasta"}]},
+        )
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/cook-log/",
+            method="POST",
+            json={"id": 10, "recipe": 5, "created_at": "2024-01-20T19:00:00Z"},
+        )
+
+        result = recipes(operation="log", recipe_id="Pasta", servings=2, log_rating=5, comment="Delicious")
+
+        assert result["success"] is True
+        assert result["id"] == 10
+
+    def test_recipes_log_invalid_rating(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/recipe/?query=Pasta",
+            json={"count": 1, "results": [{"id": 5, "name": "Pasta"}]},
+        )
+
+        result = recipes(operation="log", recipe_id="Pasta", log_rating=10)
+
+        assert "error" in result
+        assert "rating" in result["error"].lower()
+
+    def test_recipes_suggest_no_on_hand(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/?food_onhand=true&limit=500",
+            json={"count": 0, "results": []},
+        )
+
+        result = recipes(operation="suggest")
+
+        assert result["suggestions"] == []
+        assert "no foods" in result["message"].lower()
+
+    def test_recipes_suggest(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/?food_onhand=true&limit=500",
+            json={"count": 2, "results": [{"id": 1, "name": "pasta"}, {"id": 2, "name": "garlic"}]},
+        )
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/recipe/?limit=100",
+            json={"count": 1, "results": [{"id": 10, "name": "Garlic Pasta"}]},
+        )
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/recipe/10/",
+            json={
+                "id": 10,
+                "name": "Garlic Pasta",
+                "steps": [
+                    {"ingredients": [{"food": {"id": 1, "name": "pasta"}}, {"food": {"id": 2, "name": "garlic"}}, {"food": {"id": 3, "name": "olive oil"}}]}
+                ],
+            },
+        )
+
+        result = recipes(operation="suggest", min_match=0.5)
+
+        assert result["total"] == 1
+        assert result["suggestions"][0]["recipe_name"] == "Garlic Pasta"
+        assert result["suggestions"][0]["match_percent"] == 0.67
+        assert "olive oil" in result["suggestions"][0]["missing"]
+
 
 class TestMealPlan:
     def test_meal_plan_types(self, httpx_mock: HTTPXMock):
@@ -604,6 +726,35 @@ class TestMealPlan:
 
         with pytest.raises(httpx.HTTPStatusError):
             meal_plan(operation="create_type", type_name="Brunch", type_order=3)
+
+    # --- New tests for delete ---
+
+    def test_meal_plan_delete_requires_id(self):
+        result = meal_plan(operation="delete")
+        assert "error" in result
+
+    def test_meal_plan_delete(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/meal-plan/55/",
+            method="DELETE",
+            status_code=204,
+        )
+
+        result = meal_plan(operation="delete", meal_plan_id=55)
+
+        assert result["success"] is True
+        assert "55" in result["message"]
+
+    def test_meal_plan_delete_http_error_propagates(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/meal-plan/99/",
+            method="DELETE",
+            status_code=404,
+            json={"detail": "not found"},
+        )
+
+        with pytest.raises(httpx.HTTPStatusError):
+            meal_plan(operation="delete", meal_plan_id=99)
 
 
 class TestShoppingList:
@@ -748,6 +899,117 @@ class TestShoppingList:
         with pytest.raises(httpx.HTTPStatusError):
             shopping_list(operation="remove", item_id=6)
 
+    # --- New tests for check and clear ---
+
+    def test_shopping_list_check_requires_items(self):
+        result = shopping_list(operation="check")
+        assert "error" in result
+
+    def test_shopping_list_check_by_ids(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/1/",
+            method="PATCH",
+            status_code=200,
+            json={},
+        )
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/2/",
+            method="PATCH",
+            status_code=200,
+            json={},
+        )
+
+        result = shopping_list(operation="check", item_ids=[1, 2], checked=True)
+
+        assert result["success"] is True
+        assert result["checked_count"] == 2
+
+    def test_shopping_list_check_by_names(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/",
+            json={
+                "count": 2,
+                "results": [
+                    {"id": 10, "food": {"name": "Milk"}},
+                    {"id": 11, "food": {"name": "Eggs"}},
+                ],
+            },
+        )
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/10/",
+            method="PATCH",
+            status_code=200,
+            json={},
+        )
+
+        result = shopping_list(operation="check", items=["Milk"], checked=True)
+
+        assert result["success"] is True
+        assert result["checked_count"] == 1
+        assert result["items"][0]["food"] == "Milk"
+
+    def test_shopping_list_check_not_found(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/",
+            json={"count": 0, "results": []},
+        )
+
+        result = shopping_list(operation="check", items=["Missing Item"])
+
+        assert result["success"] is False
+        assert result["errors"][0]["food"] == "Missing Item"
+
+    def test_shopping_list_clear_no_items(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/?checked=true",
+            json={"count": 0, "results": []},
+        )
+
+        result = shopping_list(operation="clear")
+
+        assert result["success"] is True
+        assert result["cleared_count"] == 0
+
+    def test_shopping_list_clear_with_pantry_update(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/?checked=true",
+            json={
+                "count": 2,
+                "results": [
+                    {"id": 1, "food": {"id": 100, "name": "Milk"}},
+                    {"id": 2, "food": {"id": 101, "name": "Eggs"}},
+                ],
+            },
+        )
+        httpx_mock.add_response(url="http://test-tandoor/api/food/100/", method="PATCH", status_code=200, json={})
+        httpx_mock.add_response(url="http://test-tandoor/api/food/101/", method="PATCH", status_code=200, json={})
+        httpx_mock.add_response(url="http://test-tandoor/api/shopping-list-entry/1/", method="DELETE", status_code=204)
+        httpx_mock.add_response(url="http://test-tandoor/api/shopping-list-entry/2/", method="DELETE", status_code=204)
+
+        result = shopping_list(operation="clear", update_pantry=True)
+
+        assert result["success"] is True
+        assert result["cleared_count"] == 2
+        assert result["pantry_updated"] is True
+        assert "Milk" in result["foods_marked_on_hand"]
+        assert "Eggs" in result["foods_marked_on_hand"]
+
+    def test_shopping_list_clear_without_pantry_update(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/shopping-list-entry/?checked=true",
+            json={
+                "count": 1,
+                "results": [{"id": 1, "food": {"id": 100, "name": "Milk"}}],
+            },
+        )
+        httpx_mock.add_response(url="http://test-tandoor/api/shopping-list-entry/1/", method="DELETE", status_code=204)
+
+        result = shopping_list(operation="clear", update_pantry=False)
+
+        assert result["success"] is True
+        assert result["cleared_count"] == 1
+        assert "foods_marked_on_hand" not in result
+
 
 class TestLookup:
     def test_lookup_keywords(self, httpx_mock: HTTPXMock):
@@ -821,3 +1083,94 @@ class TestLookup:
 
         with pytest.raises(httpx.HTTPStatusError):
             lookup(type="units")
+
+    # --- New tests for pantry ---
+
+    def test_lookup_pantry_list(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/?food_onhand=true&limit=20",
+            json={
+                "count": 2,
+                "results": [
+                    {"id": 1, "name": "Milk"},
+                    {"id": 2, "name": "Eggs"},
+                ],
+            },
+        )
+
+        result = lookup(type="pantry")
+
+        assert result["total"] == 2
+        assert result["pantry_items"][0]["food_name"] == "Milk"
+        assert result["pantry_items"][0]["on_hand"] is True
+
+    def test_lookup_pantry_list_with_query(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/?food_onhand=true&limit=20&query=milk",
+            json={"count": 1, "results": [{"id": 1, "name": "Milk"}]},
+        )
+
+        result = lookup(type="pantry", query="milk")
+
+        assert result["total"] == 1
+
+    def test_lookup_pantry_update_requires_on_hand(self):
+        result = lookup(type="pantry", action="update", food_id=1)
+        assert "error" in result
+
+    def test_lookup_pantry_update_requires_food(self):
+        result = lookup(type="pantry", action="update", on_hand=True)
+        assert "error" in result
+
+    def test_lookup_pantry_update_by_id(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/5/",
+            method="GET",
+            json={"id": 5, "name": "Chicken"},
+        )
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/5/",
+            method="PATCH",
+            status_code=200,
+            json={},
+        )
+
+        result = lookup(type="pantry", action="update", food_id=5, on_hand=True)
+
+        assert result["success"] is True
+        assert result["food_name"] == "Chicken"
+        assert result["on_hand"] is True
+
+    def test_lookup_pantry_update_by_name(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/?query=Butter",
+            json={"count": 1, "results": [{"id": 10, "name": "Butter"}]},
+        )
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/10/",
+            method="PATCH",
+            status_code=200,
+            json={},
+        )
+
+        result = lookup(type="pantry", action="update", food_name="Butter", on_hand=False)
+
+        assert result["success"] is True
+        assert result["food_name"] == "Butter"
+        assert result["on_hand"] is False
+        assert "not on hand" in result["message"]
+
+    def test_lookup_pantry_update_food_not_found(self, httpx_mock: HTTPXMock):
+        httpx_mock.add_response(
+            url="http://test-tandoor/api/food/?query=Missing",
+            json={"count": 0, "results": []},
+        )
+
+        result = lookup(type="pantry", action="update", food_name="Missing", on_hand=True)
+
+        assert "error" in result
+        assert "not found" in result["error"].lower()
+
+    def test_lookup_pantry_invalid_action(self):
+        result = lookup(type="pantry", action="invalid")
+        assert "error" in result
