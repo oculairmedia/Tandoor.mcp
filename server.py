@@ -176,7 +176,7 @@ def tandoor_meal_plan(
 
 @mcp.tool
 def tandoor_shopping_list(
-    operation: Literal["list", "add", "update", "remove", "check", "clear"] = "list",
+    operation: Literal["list", "add", "update", "remove", "check", "clear", "add_recipe", "add_mealplan"] = "list",
     checked: Optional[bool] = None,
     food: Optional[str] = None,
     amount: Optional[float] = None,
@@ -186,6 +186,10 @@ def tandoor_shopping_list(
     item_ids: Optional[List[int]] = None,
     items: Optional[List[str]] = None,
     update_pantry: bool = True,
+    recipe_id: Optional[str] = None,
+    servings: Optional[int] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
 ) -> dict:
     """
     Manage shopping list in Tandoor Recipe Manager.
@@ -197,9 +201,11 @@ def tandoor_shopping_list(
     - remove: Remove item (use item_id) or bulk (use item_ids list)
     - check: Bulk check/uncheck items (use item_ids or items, checked)
     - clear: Clear checked items (use update_pantry to sync with inventory)
+    - add_recipe: Add a recipe's ingredients to shopping list (use recipe_id, servings)
+    - add_mealplan: Add meal plan entries to shopping list (use from_date, to_date)
 
     Args:
-        operation: The operation to perform (list, add, update, remove, check, clear)
+        operation: The operation to perform (list, add, update, remove, check, clear, add_recipe, add_mealplan)
         checked: Filter by checked status (list) or set checked status (update, check)
         food: Food name or ID (add)
         amount: Quantity (add, update)
@@ -209,6 +215,10 @@ def tandoor_shopping_list(
         item_ids: List of item IDs (check, remove bulk)
         items: List of food names to check/uncheck (check)
         update_pantry: Mark cleared items as on-hand in pantry (clear, default True)
+        recipe_id: Recipe ID or name to add to shopping list (add_recipe)
+        servings: Number of servings for recipe (add_recipe, defaults to recipe's servings)
+        from_date: Start date YYYY-MM-DD for meal plan range (add_mealplan)
+        to_date: End date YYYY-MM-DD for meal plan range (add_mealplan, defaults to from_date)
 
     Returns:
         Shopping list items or operation result
@@ -224,6 +234,10 @@ def tandoor_shopping_list(
         item_ids=item_ids,
         items=items,
         update_pantry=update_pantry,
+        recipe_id=recipe_id,
+        servings=servings,
+        from_date=from_date,
+        to_date=to_date,
     )
 
 

@@ -1075,7 +1075,7 @@ def _delete_meal_plans_bulk(meal_plan_ids: list) -> dict:
 # Consolidated Tool: shopping_list
 # =============================================================================
 def shopping_list(
-    operation: Literal["list", "add", "update", "remove", "check", "clear"] = "list",
+    operation: Literal["list", "add", "update", "remove", "check", "clear", "add_recipe", "add_mealplan"] = "list",
     # For list operation
     checked: Optional[bool] = None,
     # For add operation (single or bulk)
@@ -1090,6 +1090,12 @@ def shopping_list(
     items: Optional[list] = None,
     # For clear operation
     update_pantry: bool = True,
+    # For add_recipe operation
+    recipe_id: Optional[str] = None,
+    servings: Optional[int] = None,
+    # For add_mealplan operation
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
 ) -> dict:
     """
     Manage shopping list in Tandoor.
@@ -1101,6 +1107,8 @@ def shopping_list(
     - remove: Remove item (use item_id) or bulk (use item_ids list)
     - check: Bulk check/uncheck items (use item_ids or items, checked)
     - clear: Clear checked items (use update_pantry to sync with inventory)
+    - add_recipe: Add a recipe's ingredients to shopping list (use recipe_id, servings)
+    - add_mealplan: Add meal plan entries to shopping list (use from_date, to_date)
     """
     if operation == "list":
         return _get_shopping_list(checked)
@@ -1126,6 +1134,14 @@ def shopping_list(
         return _check_shopping_items(item_ids, items, checked if checked is not None else True)
     elif operation == "clear":
         return _clear_shopping_list(update_pantry)
+    elif operation == "add_recipe":
+        if not recipe_id:
+            return {"error": "recipe_id is required for add_recipe operation"}
+        return _add_recipe_to_shopping_list(recipe_id, servings)
+    elif operation == "add_mealplan":
+        if not from_date:
+            return {"error": "from_date is required for add_mealplan operation"}
+        return _add_mealplan_to_shopping_list(from_date, to_date)
     else:
         return {"error": f"Unknown operation: {operation}"}
 
@@ -1178,15 +1194,16 @@ def _add_shopping_list_item(
             "checked": False,
         }
 
+        # Tandoor requires 'name' even when 'id' is provided
         if food_id:
-            item_data["food"] = {"id": food_id}
+            item_data["food"] = {"id": food_id, "name": food}
         else:
             item_data["food"] = {"name": food}
 
         if unit:
             unit_id = resolve_unit_id(client, unit)
             if unit_id:
-                item_data["unit"] = {"id": unit_id}
+                item_data["unit"] = {"id": unit_id, "name": unit}
             else:
                 item_data["unit"] = {"name": unit}
 
@@ -1264,17 +1281,18 @@ def _add_shopping_list_items_bulk(add_items: list) -> dict:
                 "checked": False,
             }
 
+            # Tandoor requires 'name' even when 'id' is provided
             if food_id:
-                item_data["food"] = {"id": food_id}
+                item_data["food"] = {"id": food_id, "name": str(food)}
             else:
-                item_data["food"] = {"name": food}
+                item_data["food"] = {"name": str(food)}
 
             if unit:
                 unit_id = resolve_unit_id(client, str(unit))
                 if unit_id:
-                    item_data["unit"] = {"id": unit_id}
+                    item_data["unit"] = {"id": unit_id, "name": str(unit)}
                 else:
-                    item_data["unit"] = {"name": unit}
+                    item_data["unit"] = {"name": str(unit)}
 
             try:
                 response = client.post("/api/shopping-list-entry/", json=item_data)
@@ -1436,6 +1454,109 @@ def _clear_shopping_list(update_pantry: bool = True) -> dict:
         )
 
         return result
+
+
+def _add_recipe_to_shopping_list(
+    recipe_id: str,
+    servings: Optional[int] = None,
+) -> dict:
+    """Add a recipe's ingredients to the shopping list."""
+    with get_client() as client:
+        # Resolve recipe
+        resolved_id = resolve_recipe_id(client, recipe_id)
+        if not resolved_id:
+            return {"error": f"Recipe not found: {recipe_id}"}
+
+        # Get recipe details to get default servings
+        response = client.get(f"/api/recipe/{resolved_id}/")
+        response.raise_for_status()
+        recipe = response.json()
+        recipe_name = recipe.get("name", recipe_id)
+        recipe_servings = servings or recipe.get("servings", 1)
+
+        # Add recipe to shopping list
+        data = {
+            "recipe": resolved_id,
+            "servings": recipe_servings,
+        }
+
+        response = client.post("/api/shopping-list-recipe/", json=data)
+        response.raise_for_status()
+        result = response.json()
+
+        return {
+            "success": True,
+            "shopping_list_recipe_id": result["id"],
+            "recipe": recipe_name,
+            "servings": recipe_servings,
+            "message": f"Added ingredients from '{recipe_name}' ({recipe_servings} servings) to shopping list",
+        }
+
+
+def _add_mealplan_to_shopping_list(
+    from_date: str,
+    to_date: Optional[str] = None,
+) -> dict:
+    """Add meal plan entries to the shopping list for a date range."""
+    with get_client() as client:
+        # Get meal plan entries for the date range
+        # Note: meal plan API uses simple date format (YYYY-MM-DD), not datetime
+        params = {"from_date": from_date.split("T")[0]}
+        if to_date:
+            params["to_date"] = to_date.split("T")[0]
+
+        response = client.get("/api/meal-plan/", params=params)
+        response.raise_for_status()
+        meal_plans = extract_results(response.json())
+
+        if not meal_plans:
+            return {
+                "success": True,
+                "added_count": 0,
+                "message": f"No meal plans found for the specified date range",
+            }
+
+        added = []
+        errors = []
+
+        for mp in meal_plans:
+            recipe = mp.get("recipe")
+            if not recipe:
+                continue  # Skip non-recipe meal plan entries (like notes)
+
+            recipe_id = recipe.get("id")
+            recipe_name = recipe.get("name", str(recipe_id))
+            servings = mp.get("servings", recipe.get("servings", 1))
+            mealplan_id = mp.get("id")
+
+            data = {
+                "recipe": recipe_id,
+                "mealplan": mealplan_id,
+                "servings": servings,
+            }
+
+            try:
+                response = client.post("/api/shopping-list-recipe/", json=data)
+                response.raise_for_status()
+                result = response.json()
+                added.append({
+                    "recipe": recipe_name,
+                    "servings": servings,
+                    "shopping_list_recipe_id": result["id"],
+                })
+            except Exception as e:
+                errors.append({
+                    "recipe": recipe_name,
+                    "error": str(e),
+                })
+
+        return {
+            "success": len(errors) == 0,
+            "added_count": len(added),
+            "recipes_added": added,
+            "errors": errors if errors else None,
+            "message": f"Added {len(added)} recipe(s) from meal plan to shopping list",
+        }
 
 
 # =============================================================================
