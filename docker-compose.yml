@@ -1,0 +1,53 @@
+services:
+  db_recipes:
+    restart: always
+    image: postgres:16-alpine
+    volumes:
+      - ./postgresql:/var/lib/postgresql/data
+    env_file:
+      - ./.env
+
+  web_recipes:
+    restart: always
+    image: vabene1111/recipes
+    env_file:
+      - ./.env
+    ports:
+      - "8081:80"
+    volumes:
+      - staticfiles:/opt/recipes/staticfiles
+      - ./mediafiles:/opt/recipes/mediafiles
+    depends_on:
+      - db_recipes
+
+  mcp_server:
+    restart: always
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - TANDOOR_URL=http://web_recipes
+      - TANDOOR_PUBLIC_URL=${TANDOOR_PUBLIC_URL}
+      - TANDOOR_API_TOKEN=${TANDOOR_API_TOKEN}
+    ports:
+      - "8089:8000"
+    depends_on:
+      - web_recipes
+
+  ical_service:
+    restart: always
+    build:
+      context: ./ical-service
+      dockerfile: Dockerfile
+    environment:
+      - TANDOOR_URL=http://web_recipes
+      - TANDOOR_API_TOKEN=${TANDOOR_API_TOKEN}
+      - TANDOOR_PUBLIC_URL=${TANDOOR_PUBLIC_URL}
+      - TIMEZONE=America/Toronto
+    ports:
+      - "8090:8000"
+    depends_on:
+      - web_recipes
+
+volumes:
+  staticfiles:
